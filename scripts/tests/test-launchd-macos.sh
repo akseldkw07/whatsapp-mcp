@@ -276,9 +276,15 @@ test_monitor_alerts_once_and_clears_on_recovery() {
   state="$support/state"
   print -r -- "token-1234567890123456" > "$tmp/repo/whatsapp-bridge/store/.bridge-token"
 
+  # A fresh drop gets 90 seconds to heal (socket_lost retries after 5) before it alerts.
+  run_monitor "$tmp" '{"status":"disconnected","connected":false}'
+  assert_line_count "$tmp/notify.log" 0
+  assert_file "$state/connection-started"
+  print -r -- "$(( $(date +%s) - 120 ))" > "$state/connection-started"
   run_monitor "$tmp" '{"status":"disconnected","connected":false}'
   run_monitor "$tmp" '{"status":"disconnected","connected":false}'
   assert_line_count "$tmp/notify.log" 1
+  assert_contains "$tmp/notify.log" "WhatsApp Disconnected"
   assert_file "$state/connection.alerted"
 
   run_monitor "$tmp" '{"status":"ok","connected":true}'
@@ -396,9 +402,10 @@ EOF
   run_monitor "$tmp" '{"connected":false,"state":"connecting"}' 503
   run_monitor "$tmp" '{"connected":false,"state":"pairing"}' 503
   assert_line_count "$tmp/notify.log" 3
+  # A drop during an existing outage keeps that outage's cause, as "connecting" does.
   run_monitor "$tmp" '{"connected":false,"state":"disconnected"}' 503
-  assert_line_count "$tmp/notify.log" 4
-  assert_contains "$tmp/notify.log" "WhatsApp Disconnected"
+  assert_line_count "$tmp/notify.log" 3
+  assert_contains "$state/connection-state" "logged_out"
 }
 
 test_reinstall_preserves_runtime_and_settings() {
