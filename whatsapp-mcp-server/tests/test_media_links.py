@@ -2,7 +2,7 @@
 
 import tomllib
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import SplitResult, parse_qs, urlsplit
 
 import httpx
 import pytest
@@ -29,7 +29,8 @@ def store(tmp_path, monkeypatch):
     return root
 
 
-def _split(url):
+def _split(url: str | None) -> tuple[SplitResult, dict[str, str]]:
+    assert url is not None
     parts = urlsplit(url)
     query = {k: v[0] for k, v in parse_qs(parts.query).items()}
     return parts, query
@@ -47,6 +48,7 @@ def test_no_url_for_file_outside_store(store):
 def test_signed_url_round_trips(store):
     url = media_links.signed_url(str(store / "123@s.whatsapp.net" / "doc 1.pdf"), store, now=1000)
     parts, query = _split(url)
+    assert url is not None
     assert url.startswith(BASE + "/media/123%40s.whatsapp.net/doc%201.pdf?")
     assert query["expires"] == str(1000 + media_links.URL_TTL_SECONDS)
     target = media_links.resolve("123@s.whatsapp.net/doc 1.pdf", query["expires"], query["sig"], store, now=1000)

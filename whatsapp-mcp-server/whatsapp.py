@@ -280,6 +280,7 @@ def _resolve_lid_to_phone(lid_or_jid: str) -> str | None:
         return None
     # Extract the numeric part from JID-style strings (e.g. '35047067385985@lid')
     lid = lid_or_jid.split("@")[0] if "@" in lid_or_jid else lid_or_jid
+    conn = None
     try:
         conn = sqlite3.connect(WHATSMEOW_DB_PATH)
         cursor = conn.cursor()
@@ -289,7 +290,7 @@ def _resolve_lid_to_phone(lid_or_jid: str) -> str | None:
     except sqlite3.Error:
         return None
     finally:
-        if "conn" in locals():
+        if conn is not None:
             conn.close()
 
 
@@ -320,6 +321,7 @@ def _resolve_name_from_whatsmeow(jid: str) -> str | None:
             # Definitely a LID but not in the map — can't resolve
             return None
 
+    conn = None
     try:
         conn = sqlite3.connect(WHATSMEOW_DB_PATH)
         cursor = conn.cursor()
@@ -336,7 +338,7 @@ def _resolve_name_from_whatsmeow(jid: str) -> str | None:
     except sqlite3.Error:
         return None
     finally:
-        if "conn" in locals():
+        if conn is not None:
             conn.close()
 
 
@@ -411,6 +413,7 @@ def _like_escape(value: str) -> str:
 
 
 def get_sender_name(sender_jid: str) -> str:
+    conn = None
     try:
         conn = _connect_messages_db()
         cursor = conn.cursor()
@@ -472,11 +475,11 @@ def get_sender_name(sender_jid: str) -> str:
         print(f"Database error while getting sender name: {e}")
         return sender_jid
     finally:
-        if "conn" in locals():
+        if conn is not None:
             conn.close()
 
 
-def format_message(message: Message, show_chat_info: bool = True) -> None:
+def format_message(message: Message, show_chat_info: bool = True) -> str:
     """Print a single message with consistent formatting."""
     output = ""
 
@@ -497,7 +500,7 @@ def format_message(message: Message, show_chat_info: bool = True) -> None:
     return output
 
 
-def format_messages_list(messages: list[Message], show_chat_info: bool = True) -> None:
+def format_messages_list(messages: list[Message], show_chat_info: bool = True) -> str:
     output = ""
     if not messages:
         output += "No messages to display."
@@ -539,6 +542,7 @@ def list_messages(
     Returns:
         List of message dictionaries with id, timestamp, sender, content, etc.
     """
+    conn = None
     try:
         conn = _connect_messages_db()
         cursor = conn.cursor()
@@ -554,21 +558,21 @@ def list_messages(
         # Add filters
         if after:
             try:
-                after = datetime.fromisoformat(after)
+                after_time = datetime.fromisoformat(after)
             except ValueError:
                 raise ValueError(f"Invalid date format for 'after': {after}. Please use ISO-8601 format.")
 
             where_clauses.append("messages.timestamp > ?")
-            params.append(after)
+            params.append(after_time)
 
         if before:
             try:
-                before = datetime.fromisoformat(before)
+                before_time = datetime.fromisoformat(before)
             except ValueError:
                 raise ValueError(f"Invalid date format for 'before': {before}. Please use ISO-8601 format.")
 
             where_clauses.append("messages.timestamp < ?")
-            params.append(before)
+            params.append(before_time)
 
         if sender_phone_number:
             aliases = _sender_aliases(sender_phone_number)
@@ -642,12 +646,13 @@ def list_messages(
         print(f"Database error: {e}")
         return []
     finally:
-        if "conn" in locals():
+        if conn is not None:
             conn.close()
 
 
 def get_message_context(message_id: str, before: int = 5, after: int = 5) -> MessageContext:
     """Get context around a specific message."""
+    conn = None
     try:
         conn = _connect_messages_db()
         cursor = conn.cursor()
@@ -746,7 +751,7 @@ def get_message_context(message_id: str, before: int = 5, after: int = 5) -> Mes
         print(f"Database error: {e}")
         raise
     finally:
-        if "conn" in locals():
+        if conn is not None:
             conn.close()
 
 
@@ -762,6 +767,7 @@ def list_chats(
     Returns:
         List of chat dictionaries with jid, name, is_group, last_message, etc.
     """
+    conn = None
     try:
         conn = _connect_messages_db()
         cursor = conn.cursor()
@@ -788,8 +794,7 @@ def list_chats(
         else:
             last_message_select = "NULL as last_message, NULL as last_sender"
 
-        query_parts = [
-            f"""
+        select_chats = f"""
             SELECT
                 chats.jid,
                 chats.name,
@@ -800,7 +805,7 @@ def list_chats(
             FROM chats
             {_last_message_join("chats", "messages")}
         """
-        ]
+        query_parts = [select_chats]
 
         # Keep read/ephemeral state for unknown conversations, but do not list
         # metadata-only rows as chats until content or a reaction is stored.
@@ -854,7 +859,7 @@ def list_chats(
         print(f"Database error: {e}")
         return []
     finally:
-        if "conn" in locals():
+        if conn is not None:
             conn.close()
 
 
@@ -871,6 +876,7 @@ def search_contacts(query: str) -> list[dict[str, Any]]:
     jid_pattern = "%" + query + "%"
 
     # 1) Search messages.db chats table (existing behavior)
+    conn = None
     try:
         conn = _connect_messages_db()
         cursor = conn.cursor()
@@ -894,11 +900,12 @@ def search_contacts(query: str) -> list[dict[str, Any]]:
     except sqlite3.Error as e:
         print(f"Database error (messages.db): {e}")
     finally:
-        if "conn" in locals():
+        if conn is not None:
             conn.close()
 
     # 2) Search whatsmeow contact store (whatsapp.db)
     if os.path.exists(WHATSMEOW_DB_PATH):
+        conn2 = None
         try:
             conn2 = sqlite3.connect(WHATSMEOW_DB_PATH)
             cursor2 = conn2.cursor()
@@ -925,7 +932,7 @@ def search_contacts(query: str) -> list[dict[str, Any]]:
         except sqlite3.Error as e:
             print(f"Database error (whatsapp.db): {e}")
         finally:
-            if "conn2" in locals():
+            if conn2 is not None:
                 conn2.close()
 
     return result
@@ -939,6 +946,7 @@ def get_contact_chats(jid: str, limit: int = 20, page: int = 0) -> list[dict[str
         limit: Maximum number of chats to return (default 20)
         page: Page number for pagination (default 0)
     """
+    conn = None
     try:
         conn = _connect_messages_db()
         cursor = conn.cursor()
@@ -990,7 +998,7 @@ def get_contact_chats(jid: str, limit: int = 20, page: int = 0) -> list[dict[str
         print(f"Database error: {e}")
         return []
     finally:
-        if "conn" in locals():
+        if conn is not None:
             conn.close()
 
 
@@ -1003,6 +1011,7 @@ def get_last_interaction(jid: str) -> dict[str, Any] | None:
     Returns:
         Message dictionary or None if no messages found
     """
+    conn = None
     try:
         conn = _connect_messages_db()
         cursor = conn.cursor()
@@ -1053,7 +1062,7 @@ def get_last_interaction(jid: str) -> dict[str, Any] | None:
         print(f"Database error: {e}")
         return None
     finally:
-        if "conn" in locals():
+        if conn is not None:
             conn.close()
 
 
@@ -1063,6 +1072,7 @@ def get_chat(chat_jid: str, include_last_message: bool = True) -> dict[str, Any]
     Returns:
         Chat dictionary or None if not found
     """
+    conn = None
     try:
         conn = _connect_messages_db()
         cursor = conn.cursor()
@@ -1108,12 +1118,13 @@ def get_chat(chat_jid: str, include_last_message: bool = True) -> dict[str, Any]
         print(f"Database error: {e}")
         return None
     finally:
-        if "conn" in locals():
+        if conn is not None:
             conn.close()
 
 
 def get_direct_chat_by_contact(sender_phone_number: str) -> dict[str, Any] | None:
     """Get chat metadata by sender phone number."""
+    conn = None
     try:
         conn = _connect_messages_db()
         cursor = conn.cursor()
@@ -1156,7 +1167,7 @@ def get_direct_chat_by_contact(sender_phone_number: str) -> dict[str, Any] | Non
         print(f"Database error: {e}")
         return None
     finally:
-        if "conn" in locals():
+        if conn is not None:
             conn.close()
 
 
@@ -1196,8 +1207,8 @@ def send_message(
 
     except requests.RequestException as e:
         return False, f"Request error: {str(e)}"
-    except json.JSONDecodeError:
-        return False, f"Error parsing response: {response.text}"
+    except json.JSONDecodeError as e:
+        return False, f"Error parsing response: {e.doc}"
     except Exception as e:
         return False, f"Unexpected error: {str(e)}"
 
@@ -1236,8 +1247,8 @@ def send_file(recipient: str, media_path: str, caption: str = "") -> tuple[bool,
 
     except requests.RequestException as e:
         return False, f"Request error: {str(e)}"
-    except json.JSONDecodeError:
-        return False, f"Error parsing response: {response.text}"
+    except json.JSONDecodeError as e:
+        return False, f"Error parsing response: {e.doc}"
     except Exception as e:
         return False, f"Unexpected error: {str(e)}"
 
@@ -1285,8 +1296,8 @@ def send_audio_message(recipient: str, media_path: str) -> tuple[bool, str]:
 
     except requests.RequestException as e:
         return False, f"Request error: {str(e)}"
-    except json.JSONDecodeError:
-        return False, f"Error parsing response: {response.text}"
+    except json.JSONDecodeError as e:
+        return False, f"Error parsing response: {e.doc}"
     except Exception as e:
         return False, f"Unexpected error: {str(e)}"
 
@@ -1338,8 +1349,8 @@ def send_reaction(
 
     except requests.RequestException as e:
         return False, f"Request error: {str(e)}"
-    except json.JSONDecodeError:
-        return False, f"Error parsing response: {response.text}"
+    except json.JSONDecodeError as e:
+        return False, f"Error parsing response: {e.doc}"
     except Exception as e:
         return False, f"Unexpected error: {str(e)}"
 
@@ -1382,8 +1393,8 @@ def mark_messages_read(
 
     except requests.RequestException as e:
         return False, f"Request error: {str(e)}"
-    except json.JSONDecodeError:
-        return False, f"Error parsing response: {response.text}"
+    except json.JSONDecodeError as e:
+        return False, f"Error parsing response: {e.doc}"
     except Exception as e:
         return False, f"Unexpected error: {str(e)}"
 
@@ -1420,8 +1431,8 @@ def download_media(message_id: str, chat_jid: str) -> str | None:
     except requests.RequestException as e:
         print(f"Request error: {str(e)}")
         return None
-    except json.JSONDecodeError:
-        print(f"Error parsing response: {response.text}")
+    except json.JSONDecodeError as e:
+        print(f"Error parsing response: {e.doc}")
         return None
     except Exception as e:
         print(f"Unexpected error: {str(e)}")
